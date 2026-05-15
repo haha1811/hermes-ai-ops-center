@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "role": "orchestrator",
+  "profile": "orchestrator",
+  "display_name": "像素班長小哈",
+  "archetype": "可愛放置遊戲公會長 / 任務指揮官",
+  "emoji": "🎮",
+  "sprite": "captain",
+  "look": "戴貓耳耳機與小指揮帽，披短斗篷，手拿迷你 Kanban 看板。",
+  "colors": [
+    "#FFF7D6",
+    "#7DD3A8",
+    "#FFB7C5",
+    "#22304F",
+    "#FBBF24"
+  ],
+  "idle_animation": "原地微彈跳，三張小卡片慢慢浮起再收回。",
+  "working_animation": "揮動指揮棒，把任務小卡拖到不同 lane。",
+  "status_line": "只讀觀察、拆工派卡、可愛但不越權。",
+  "station": "任務卡片櫃",
+  "game_action_idle": "放置待命中",
+  "mood_line": "只讀觀察、拆工派卡、可愛但不越權。",
+  "custom_note": "這是角色卡 JSON。可編輯 display_name、emoji、look、colors、idle_animation、working_animation、status_line、station、mood_line。網頁每 5 秒重讀一次。",
+  "scene_preferences": {
+    "preferred_zone": "meeting"
+  },
+  "game_actions": {
+    "idle": "整理漂浮任務卡",
+    "working": "揮指揮棒分派卡片",
+    "queued": "主持短會同步狀態",
+    "blocked": "舉牌請班長決策",
+    "done": "任務卡冒金星"
+  }
+}

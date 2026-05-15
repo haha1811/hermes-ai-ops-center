@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Runtime / local state
+*.log
+*.pid
+*.sqlite
+*.sqlite3
+*.db
+.DS_Store
+
+# Node / tooling
+node_modules/
+dist/
+build/
+coverage/
+
+# Secrets / credentials
+*secret*
+*token*
+*credential*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Screenshots / temporary captures
+screenshots/
+*.tmp

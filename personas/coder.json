@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "role": "coder",
+  "profile": "coder",
+  "display_name": "小哈豆芽工匠",
+  "archetype": "像素放置工坊工程師",
+  "emoji": "🛠️",
+  "sprite": "builder",
+  "look": "倉鼠耳小工匠，戴迷你護目鏡與藍色連帽披風，手拿發光扳手。",
+  "colors": [
+    "#F7DFA6",
+    "#7CC7FF",
+    "#8EF0C4",
+    "#B9783A",
+    "#FFE66D"
+  ],
+  "idle_animation": "尾巴輕晃，工具包冒出一顆像素星星。",
+  "working_animation": "敲打發光扳手，0/1 方塊組成小型網頁面板。",
+  "status_line": "正在安靜打磨 LAN 只讀動態頁面。",
+  "station": "豆芽工坊",
+  "game_action_idle": "放置待命中",
+  "mood_line": "正在安靜打磨 LAN 只讀動態頁面。",
+  "custom_note": "這是角色卡 JSON。可編輯 display_name、emoji、look、colors、idle_animation、working_animation、status_line、station、mood_line。網頁每 5 秒重讀一次。",
+  "scene_preferences": {
+    "preferred_zone": "work"
+  },
+  "game_actions": {
+    "idle": "在工具箱旁補魔",
+    "working": "敲鍵盤組裝 0/1 方塊",
+    "queued": "抱著小螢幕等規格",
+    "blocked": "電腦冒問號煙霧",
+    "done": "扳手發光跳一下"
+  }
+}

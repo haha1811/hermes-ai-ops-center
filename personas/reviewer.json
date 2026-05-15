@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "role": "reviewer",
+  "profile": "reviewer",
+  "display_name": "像素檢查員小哈",
+  "archetype": "放置工坊貓耳審稿守門員",
+  "emoji": "🔍",
+  "sprite": "inspector",
+  "look": "貓耳圓臉、半透明護目鏡、深藍短斗篷，身旁漂浮打勾清單。",
+  "colors": [
+    "#1E2A5A",
+    "#FFF2CC",
+    "#7EE6A8",
+    "#FFB347",
+    "#8A93A6"
+  ],
+  "idle_animation": "貓耳輕抖，清單浮標上下漂浮，放大鏡柔光掃描。",
+  "working_animation": "快速翻清單，通過時冒出薄荷綠星星；阻塞時閃橘光。",
+  "status_line": "巡邏正確性、範圍、驗證與可回復性。",
+  "station": "貓耳檢查哨",
+  "game_action_idle": "放置待命中",
+  "mood_line": "巡邏正確性、範圍、驗證與可回復性。",
+  "custom_note": "這是角色卡 JSON。可編輯 display_name、emoji、look、colors、idle_animation、working_animation、status_line、station、mood_line。網頁每 5 秒重讀一次。",
+  "scene_preferences": {
+    "preferred_zone": "work"
+  },
+  "game_actions": {
+    "idle": "擦亮放大鏡待命",
+    "working": "快速勾選 checklist",
+    "queued": "帶審查清單進會議",
+    "blocked": "橘色警示燈閃爍",
+    "done": "清單打勾冒薄荷星"
+  }
+}

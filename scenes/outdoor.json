@@ -1,0 +1,204 @@
+{
+  "schema_version": "1.0",
+  "id": "outdoor",
+  "name": "藍天高山流水營地",
+  "title": "藍天高山流水營地",
+  "subtitle": "戶外人物模擬場景：藍天、白雲、高山、流水；角色會依狀態待命、開會、工作、卡關或收工發光。",
+  "legend": "● 工作中　● 開會討論　● 卡關求救　● 放置待命",
+  "theme": "pixel-outdoor",
+  "canvas": {
+    "width": 1280,
+    "height": 720
+  },
+  "available_scenes": [
+    "outdoor",
+    "office"
+  ],
+  "zones": {
+    "idle": {
+      "label": "草地營火",
+      "default_action": "在營火旁待命補魔"
+    },
+    "work": {
+      "label": "溪邊工作台",
+      "default_action": "在溪邊專注工作"
+    },
+    "meeting": {
+      "label": "大樹會議區",
+      "default_action": "在大樹下開會討論"
+    },
+    "blocked": {
+      "label": "山路告示牌",
+      "default_action": "站在告示牌前冒問號"
+    }
+  },
+  "props": [
+    {
+      "id": "cloud-a",
+      "type": "cloud",
+      "x": 12,
+      "y": 12
+    },
+    {
+      "id": "cloud-b",
+      "type": "cloud",
+      "x": 68,
+      "y": 20
+    },
+    {
+      "id": "mountains",
+      "type": "mountains"
+    },
+    {
+      "id": "river",
+      "type": "river"
+    },
+    {
+      "id": "campfire",
+      "type": "campfire",
+      "x": 24,
+      "y": 78
+    },
+    {
+      "id": "tree",
+      "type": "tree",
+      "x": 68,
+      "y": 55
+    }
+  ],
+  "role_slots": {
+    "main_hermes": {
+      "idle": [
+        50,
+        58
+      ],
+      "working": [
+        50,
+        52
+      ],
+      "meeting": [
+        48,
+        55
+      ],
+      "blocked": [
+        82,
+        43
+      ],
+      "done": [
+        50,
+        52
+      ]
+    },
+    "orchestrator": {
+      "idle": [
+        37,
+        66
+      ],
+      "working": [
+        38,
+        61
+      ],
+      "meeting": [
+        55,
+        56
+      ],
+      "blocked": [
+        78,
+        45
+      ],
+      "done": [
+        38,
+        61
+      ]
+    },
+    "researcher": {
+      "idle": [
+        18,
+        72
+      ],
+      "working": [
+        48,
+        68
+      ],
+      "meeting": [
+        62,
+        56
+      ],
+      "blocked": [
+        75,
+        45
+      ],
+      "done": [
+        48,
+        68
+      ]
+    },
+    "coder": {
+      "idle": [
+        31,
+        74
+      ],
+      "working": [
+        39,
+        70
+      ],
+      "meeting": [
+        44,
+        58
+      ],
+      "blocked": [
+        79,
+        47
+      ],
+      "done": [
+        39,
+        70
+      ]
+    },
+    "reviewer": {
+      "idle": [
+        66,
+        72
+      ],
+      "working": [
+        60,
+        68
+      ],
+      "meeting": [
+        58,
+        58
+      ],
+      "blocked": [
+        83,
+        47
+      ],
+      "done": [
+        60,
+        68
+      ]
+    },
+    "ops": {
+      "idle": [
+        84,
+        67
+      ],
+      "working": [
+        82,
+        51
+      ],
+      "meeting": [
+        64,
+        59
+      ],
+      "blocked": [
+        86,
+        43
+      ],
+      "done": [
+        82,
+        51
+      ]
+    }
+  },
+  "custom_note": "場景卡 JSON：可調整 title/subtitle/legend/props/role_slots；服務每 5 秒熱讀，不需重啟。"
+}

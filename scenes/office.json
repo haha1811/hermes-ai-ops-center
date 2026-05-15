@@ -1,0 +1,234 @@
+{
+  "schema_version": "1.0",
+  "id": "office",
+  "name": "辦公室協作基地",
+  "title": "辦公室協作基地",
+  "subtitle": "辦公室人物模擬場景：ready 在待命派工列、running 到工作站、blocked 到白板卡關、done 到完成區發光。",
+  "legend": "● 待命派工　● 工作站 running　● 白板 blocked　● 完成區 done",
+  "theme": "pixel-office",
+  "canvas": {
+    "width": 1280,
+    "height": 720
+  },
+  "available_scenes": [
+    "outdoor",
+    "office"
+  ],
+  "zones": {
+    "idle": {
+      "label": "沙發休息區",
+      "default_action": "坐在沙發椅補魔"
+    },
+    "work": {
+      "label": "電腦桌位",
+      "default_action": "坐在電腦桌位工作"
+    },
+    "meeting": {
+      "label": "開會桌",
+      "default_action": "圍著開會桌同步任務"
+    },
+    "blocked": {
+      "label": "求救白板",
+      "default_action": "站在白板前標註卡點"
+    },
+    "ready": {
+      "label": "派工待命列",
+      "default_action": "站在任務卡旁等待派工"
+    },
+    "done": {
+      "label": "完成展示區",
+      "default_action": "在完成區收工發光"
+    }
+  },
+  "props": [
+    {
+      "id": "desk",
+      "type": "desk",
+      "x": 18,
+      "y": 65
+    },
+    {
+      "id": "sofa",
+      "type": "sofa",
+      "x": 76,
+      "y": 70
+    },
+    {
+      "id": "meeting-table",
+      "type": "meeting_table",
+      "x": 50,
+      "y": 72
+    },
+    {
+      "id": "whiteboard",
+      "type": "whiteboard",
+      "x": 50,
+      "y": 25
+    },
+    {
+      "id": "server-rack",
+      "type": "server_rack",
+      "x": 88,
+      "y": 37
+    }
+  ],
+  "role_slots": {
+    "main_hermes": {
+      "idle": [
+        76,
+        58
+      ],
+      "ready": [
+        33,
+        69
+      ],
+      "working": [
+        50,
+        47
+      ],
+      "meeting": [
+        43,
+        66
+      ],
+      "blocked": [
+        50,
+        35
+      ],
+      "done": [
+        76,
+        69
+      ]
+    },
+    "orchestrator": {
+      "idle": [
+        84,
+        64
+      ],
+      "ready": [
+        38,
+        73
+      ],
+      "working": [
+        24,
+        62
+      ],
+      "meeting": [
+        53,
+        62
+      ],
+      "blocked": [
+        54,
+        35
+      ],
+      "done": [
+        80,
+        73
+      ]
+    },
+    "researcher": {
+      "idle": [
+        73,
+        72
+      ],
+      "ready": [
+        43,
+        69
+      ],
+      "working": [
+        30,
+        62
+      ],
+      "meeting": [
+        63,
+        66
+      ],
+      "blocked": [
+        47,
+        35
+      ],
+      "done": [
+        72,
+        73
+      ]
+    },
+    "coder": {
+      "idle": [
+        79,
+        74
+      ],
+      "ready": [
+        48,
+        73
+      ],
+      "working": [
+        18,
+        63
+      ],
+      "meeting": [
+        43,
+        72
+      ],
+      "blocked": [
+        52,
+        35
+      ],
+      "done": [
+        76,
+        73
+      ]
+    },
+    "reviewer": {
+      "idle": [
+        67,
+        72
+      ],
+      "ready": [
+        53,
+        70
+      ],
+      "working": [
+        65,
+        63
+      ],
+      "meeting": [
+        73,
+        62
+      ],
+      "blocked": [
+        57,
+        35
+      ],
+      "done": [
+        84,
+        71
+      ]
+    },
+    "ops": {
+      "idle": [
+        88,
+        58
+      ],
+      "ready": [
+        58,
+        73
+      ],
+      "working": [
+        88,
+        43
+      ],
+      "meeting": [
+        64,
+        69
+      ],
+      "blocked": [
+        88,
+        35
+      ],
+      "done": [
+        88,
+        63
+      ]
+    }
+  },
+  "custom_note": "場景卡 JSON：可調整各角色在辦公室中的座標、物件與文案；服務每 5 秒熱讀，不需重啟。"
+}

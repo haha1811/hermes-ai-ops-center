@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "role": "ops",
+  "profile": "ops",
+  "display_name": "小哈值班貓",
+  "archetype": "LAN 守門放置系統貓",
+  "emoji": "🐈‍⬛",
+  "sprite": "ops-cat",
+  "look": "32x32 小黑貓工程師，戴安全帽與護目鏡，尾巴末端像網路狀態燈。",
+  "colors": [
+    "#1E1E2E",
+    "#89DCEB",
+    "#A6E3A1",
+    "#F9E2AF",
+    "#F38BA8"
+  ],
+  "idle_animation": "尾巴每 2 秒擺動，機櫃小燈慢速閃爍，偶爾冒出 Z 像素。",
+  "working_animation": "敲小鍵盤，尾巴狀態燈快速閃爍，浮出小封包與勾勾圖示。",
+  "status_line": "LAN-only patrol: read-only, calm, verified.",
+  "station": "LAN 機櫃巡邏區",
+  "game_action_idle": "放置待命中",
+  "mood_line": "LAN-only patrol: read-only, calm, verified.",
+  "custom_note": "這是角色卡 JSON。可編輯 display_name、emoji、look、colors、idle_animation、working_animation、status_line、station、mood_line。網頁每 5 秒重讀一次。",
+  "scene_preferences": {
+    "preferred_zone": "blocked"
+  },
+  "game_actions": {
+    "idle": "在機櫃旁巡邏",
+    "working": "看監控面板與封包燈",
+    "queued": "回報服務狀態",
+    "blocked": "紅燈機櫃旁排查",
+    "done": "尾巴狀態燈轉綠"
+  }
+}

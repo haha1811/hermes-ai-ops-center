@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "role": "main_hermes",
+  "profile": "default",
+  "display_name": "小哈",
+  "archetype": "LAN 守望小管家 / 放置遊戲助手",
+  "emoji": "🦊",
+  "sprite": "foxbot",
+  "look": "圓滾滾 16-bit 像素小狐狸機器人，短耳朵像 Wi‑Fi 天線，胸口有發光 H 徽章。",
+  "colors": [
+    "#F8E7C8",
+    "#F59E0B",
+    "#67E8F9",
+    "#86EFAC",
+    "#1E293B"
+  ],
+  "idle_animation": "尾巴輕晃、Wi‑Fi 耳朵點點閃、H 徽章呼吸發光。",
+  "working_animation": "打開小終端面板敲鍵盤，工具包冒出小齒輪與像素星星。",
+  "status_line": "小哈正在 LAN 裡安靜巡邏，資料只讀、安全展示中。",
+  "station": "小狐狸指揮台",
+  "game_action_idle": "放置待命中",
+  "mood_line": "小哈正在 LAN 裡安靜巡邏，資料只讀、安全展示中。",
+  "custom_note": "這是角色卡 JSON。可編輯 display_name、emoji、look、colors、idle_animation、working_animation、status_line、station、mood_line。網頁每 5 秒重讀一次。",
+  "scene_preferences": {
+    "preferred_zone": "meeting"
+  },
+  "game_actions": {
+    "idle": "坐在主位看雲與全局",
+    "working": "打開指揮終端同步全隊",
+    "queued": "召集大家到會議點",
+    "blocked": "到白板/告示牌旁協助釐清",
+    "done": "H 徽章發光收工"
+  }
+}
