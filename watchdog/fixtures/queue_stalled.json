@@ -1,0 +1,27 @@
+{
+  "counts": {
+    "todo": 8,
+    "ready": 3,
+    "running": 0,
+    "blocked": 2,
+    "done": 12,
+    "triage": 0
+  },
+  "oldest_by_status": {
+    "ready": 1778800000
+  },
+  "last_dispatch_event_at": 1778800000,
+  "processes": {
+    "gateway_present": true,
+    "dispatcher_process_present": true,
+    "related_processes": [
+      {"pid": 1234, "role": "gateway", "cmd": "hermes gateway run"}
+    ],
+    "errors": []
+  },
+  "token_trend": {
+    "status": "UNKNOWN",
+    "reason": "fixture omitted token data",
+    "task_level": "UNKNOWN"
+  }
+}

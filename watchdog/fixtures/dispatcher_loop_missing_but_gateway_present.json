@@ -1,0 +1,26 @@
+{
+  "counts": {
+    "todo": 0,
+    "ready": 0,
+    "running": 1,
+    "blocked": 0,
+    "done": 10,
+    "triage": 0
+  },
+  "oldest_by_status": {},
+  "last_dispatch_event_at": 1778800000,
+  "processes": {
+    "gateway_present": true,
+    "dispatcher_process_present": false,
+    "related_processes": [
+      {"pid": 1234, "role": "gateway", "cmd": "hermes gateway run"}
+    ],
+    "errors": []
+  },
+  "token_trend": {
+    "status": "UNKNOWN",
+    "source": "/home/haha/.hermes/profiles/reviewer/state.db",
+    "reason": "fixture omitted token data",
+    "task_level": "UNKNOWN"
+  }
+}

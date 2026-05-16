@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "description": "Optional human-editable manifest. The dashboard also auto-discovers files by name, so this file is not required for normal use.",
+  "naming": {
+    "agent": "agent-{role}-{state}.{png|gif|svg|webp}",
+    "scene": "scene-{scene_id}-{background|foreground|props}.{png|svg|webp|gif}",
+    "effect": "effect-{state}-{variant}.{png|gif|svg|webp}",
+    "ui": "ui-{target}-{variant}.{png|svg|webp}",
+    "hologram": "hologram-{target}-{variant}.{png|gif|svg|webp}"
+  },
+  "roles": ["main_hermes", "orchestrator", "researcher", "coder", "reviewer", "ops"],
+  "states": ["idle", "ready", "working", "meeting", "blocked", "celebrating", "offline"]
+}

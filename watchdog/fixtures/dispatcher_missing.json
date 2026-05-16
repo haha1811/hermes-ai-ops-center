@@ -1,0 +1,25 @@
+{
+  "counts": {
+    "todo": 4,
+    "ready": 2,
+    "running": 0,
+    "blocked": 1,
+    "done": 10,
+    "triage": 0
+  },
+  "oldest_by_status": {
+    "ready": 1778800000
+  },
+  "last_dispatch_event_at": 1778800000,
+  "processes": {
+    "gateway_present": false,
+    "dispatcher_process_present": false,
+    "related_processes": [],
+    "errors": []
+  },
+  "token_trend": {
+    "status": "UNKNOWN",
+    "reason": "fixture omitted token data",
+    "task_level": "UNKNOWN"
+  }
+}

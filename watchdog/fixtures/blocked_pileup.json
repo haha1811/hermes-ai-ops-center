@@ -1,0 +1,41 @@
+{
+  "counts": {
+    "todo": 2,
+    "ready": 1,
+    "running": 1,
+    "blocked": 9,
+    "done": 20,
+    "triage": 0
+  },
+  "oldest_by_status": {
+    "ready": 1778832000
+  },
+  "last_dispatch_event_at": 1778833000,
+  "blocked_tasks": [
+    {"id": "t_blocked001", "assignee": "coder", "age_seconds": 7200},
+    {"id": "t_blocked002", "assignee": "ops", "age_seconds": 5400}
+  ],
+  "running_tasks": [
+    {
+      "id": "t_running001",
+      "assignee": "reviewer",
+      "age_seconds": 400,
+      "worker_pid": 4321,
+      "max_runtime_seconds": 3600,
+      "heartbeat_age_seconds": 120
+    }
+  ],
+  "processes": {
+    "gateway_present": true,
+    "dispatcher_process_present": true,
+    "related_processes": [
+      {"pid": 1234, "role": "gateway", "cmd": "hermes gateway run"}
+    ],
+    "errors": []
+  },
+  "token_trend": {
+    "status": "UNKNOWN",
+    "reason": "fixture omitted token data",
+    "task_level": "UNKNOWN"
+  }
+}

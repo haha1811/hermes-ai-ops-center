@@ -14,16 +14,13 @@ The goal is not a traditional BI dashboard. It is a visual world model for a Her
 
 ## Current status
 
-Phase 1 is implemented:
+Phase 2 is now implemented as a presentation-only visual/interaction layer:
 
-- Unified Anime AI Ops Center visual language
-- Glassmorphism HUD panels
-- Neon task wall foundation
-- Scene depth, floor grid, floating cards, and depth shadows
-- Basic Agent breathing/status animation
-- Read-only Kanban state rendering
-- Safer `/api/state` output with reduced exposure of internal paths/raw task data
-- CORS no longer defaults to wildcard `*`
+- Hologram capacity/signal overlays for the Team Capacity / mission wall area
+- Outdoor ambient motion: subtle cloud wisps, water shimmer/ripple, and campfire ember/flicker treatment
+- Office ambient motion: server rack breathing lights, terminal glow/flicker, and weak busy/idle visual linkage from sanitized dashboard summary counts
+- Role-specific agent station badges/props for orchestrator, researcher, coder, reviewer, and ops
+- Mission wall hover/focus expansion with sanitized task IDs/assignees/ages only; no raw task bodies/results/errors
 
 ## Repository contents
 
@@ -56,6 +53,18 @@ Then open:
 http://127.0.0.1:8787/
 ```
 
+## Scene layer / mode model
+
+The browser keeps the old prototype world as fallback, but switches the scene root (`#sceneStage`) to `data-scene-mode="cinematic"` after a safe `/api/assets` background image successfully loads.
+
+- `background-layer`: official scene background via `--asset-scene-bg`, or CSS fallback background when no asset is available.
+- `environment-layer` / `props-layer` with `fallback-layer`: CSS mountains, clouds, river/lake, tree, office floor/path/zones/desks/whiteboard/rack/screens. Hidden in cinematic mode.
+- `agent-layer`: team actors/personas. Always retained.
+- `effects-layer`: official foreground/hologram/runtime effects. CSS ambient fallback effects are marked `fallback-layer` and hidden in cinematic mode.
+- `hud-layer`: mission wall and capacity HUD. Always retained.
+
+Allowed modes are `fallback`, `hybrid`, and `cinematic`; the current implementation auto-selects `cinematic` only after a URL-relative `/assets/...` scene background has loaded, otherwise it stays in `fallback`.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
@@ -80,7 +89,7 @@ python3 - <<'PY'
 from pathlib import Path
 import re
 s = Path('index.html').read_text(encoding='utf-8')
-m = re.search(r'<script>([\s\S]*)</script>', s)
+m = re.search(r'<script>([\s\S]*?)</script>', s)
 assert m, 'inline script not found'
 Path('/tmp/hermes_ai_ops_center_inline.js').write_text(m.group(1), encoding='utf-8')
 print('/tmp/hermes_ai_ops_center_inline.js')

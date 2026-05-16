@@ -9,6 +9,7 @@ No writes to Hermes/Kanban state. Serves:
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import re
 import sqlite3
@@ -19,12 +20,18 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 APP_DIR = Path(__file__).resolve().parent
 INDEX_PATH = APP_DIR / "index.html"
+ASSET_LOADER_PATH = APP_DIR / "asset-loader.js"
 PERSONA_DIR = APP_DIR / "personas"
 SCENE_DIR = APP_DIR / "scenes"
+ASSET_DIR = APP_DIR / "assets"
+ASSET_CATEGORIES = ("scenes", "agents", "effects", "ui", "hologram")
+ASSET_EXTENSIONS = {".png", ".svg", ".webp", ".jpg", ".jpeg", ".gif"}
+WATCHDOG_STATE_PATH = Path(os.environ.get("TEAM_DASHBOARD_WATCHDOG_STATE", str(APP_DIR / "watchdog" / "state.json"))).expanduser()
+LONG_RUNNING_THRESHOLD_SECONDS = int(os.environ.get("TEAM_DASHBOARD_LONG_RUNNING_SECONDS", "3600"))
 
 TEAM = ["main_hermes", "orchestrator", "researcher", "coder", "reviewer", "ops"]
 DEBUG_PATHS = os.environ.get("TEAM_DASHBOARD_DEBUG_PATHS", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -40,6 +47,59 @@ PROFILE_BY_ROLE = {
     "coder": "coder",
     "reviewer": "reviewer",
     "ops": "ops",
+}
+
+DEFAULT_TASK_WEIGHT = 20
+DEFAULT_TASK_RISK = "normal"
+CAPACITY_PROFILES = {
+    "default": {
+        "role": "generalist",
+        "max_parallel_tasks": 1,
+        "max_active_weight": 40,
+        "reserved_capacity": 0,
+        "accepted_roles": ["orchestrator", "researcher", "coder", "reviewer", "ops", "generalist"],
+        "status": "available",
+    },
+    "orchestrator": {
+        "role": "orchestrator",
+        "max_parallel_tasks": 2,
+        "max_active_weight": 80,
+        "reserved_capacity": 0,
+        "accepted_roles": ["orchestrator"],
+        "status": "available",
+    },
+    "researcher": {
+        "role": "researcher",
+        "max_parallel_tasks": 2,
+        "max_active_weight": 80,
+        "reserved_capacity": 0,
+        "accepted_roles": ["researcher"],
+        "status": "available",
+    },
+    "coder": {
+        "role": "coder",
+        "max_parallel_tasks": 1,
+        "max_active_weight": 100,
+        "reserved_capacity": 0,
+        "accepted_roles": ["coder"],
+        "status": "available",
+    },
+    "reviewer": {
+        "role": "reviewer",
+        "max_parallel_tasks": 3,
+        "max_active_weight": 60,
+        "reserved_capacity": 0,
+        "accepted_roles": ["reviewer"],
+        "status": "available",
+    },
+    "ops": {
+        "role": "ops",
+        "max_parallel_tasks": 1,
+        "max_active_weight": 60,
+        "reserved_capacity": 20,
+        "accepted_roles": ["ops"],
+        "status": "available",
+    },
 }
 
 SENSITIVE_STATE_KEYS = {"body", "result", "error", "payload"}
@@ -276,6 +336,64 @@ def load_scene_catalog(primary: dict[str, Any]) -> dict[str, Any]:
     return catalog
 
 
+def safe_asset_path(url_path: str) -> Path | None:
+    """Resolve /assets/... to a file under ASSET_DIR without leaking paths."""
+    if not url_path.startswith("/assets/"):
+        return None
+    rel = unquote(url_path.removeprefix("/assets/")).strip("/")
+    if not rel or "\x00" in rel:
+        return None
+    candidate = (ASSET_DIR / rel).resolve()
+    try:
+        candidate.relative_to(ASSET_DIR.resolve())
+    except ValueError:
+        return None
+    if candidate.is_file() and candidate.suffix.lower() in ASSET_EXTENSIONS:
+        return candidate
+    return None
+
+
+def asset_catalog() -> dict[str, Any]:
+    """Return public asset metadata for the browser-side replacement loader.
+
+    The catalog intentionally exposes only URL-relative paths, never local
+    filesystem paths. Dropping a supported image/GIF/SVG into assets/<category>/
+    is enough for the frontend loader to pick it up on the next refresh/poll.
+    """
+    categories: dict[str, list[dict[str, Any]]] = {category: [] for category in ASSET_CATEGORIES}
+    for category in ASSET_CATEGORIES:
+        root = ASSET_DIR / category
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in ASSET_EXTENSIONS:
+                continue
+            rel = path.relative_to(ASSET_DIR).as_posix()
+            categories[category].append(
+                {
+                    "category": category,
+                    "name": path.name,
+                    "stem": path.stem,
+                    "ext": path.suffix.lower(),
+                    "url": f"/assets/{rel}",
+                }
+            )
+    return {
+        "schema_version": "1.0",
+        "generated_at": now_iso(),
+        "read_only": True,
+        "version": "0.7",
+        "categories": categories,
+        "naming": {
+            "agents": "agent-{role}-{state}.{png|gif|svg|webp}",
+            "scenes": "scene-{scene_id}-{background|foreground}.{png|svg|webp|gif}",
+            "effects": "effect-{state}-{variant}.{png|gif|svg|webp}",
+            "ui": "ui-{target}-{variant}.{png|svg|webp}",
+            "hologram": "hologram-{target}-{variant}.{png|gif|svg|webp}",
+        },
+    }
+
+
 def action_state_for(member: dict[str, Any], scene: dict[str, Any]) -> tuple[str, str]:
     mood = member.get("mood", "idle")
     task = member.get("active_task") if isinstance(member.get("active_task"), dict) else None
@@ -447,6 +565,175 @@ def safe_rows(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> list[di
         return []
 
 
+def table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    try:
+        return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    except sqlite3.Error:
+        return set()
+
+
+def _select_col(columns: set[str], name: str, fallback: str) -> str:
+    return name if name in columns else f"{fallback} AS {name}"
+
+
+def _unfinished_parent_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    rows = safe_rows(
+        conn,
+        """
+        SELECT l.child_id, COUNT(*) AS unfinished_parent_count
+        FROM task_links l
+        JOIN tasks p ON p.id = l.parent_id
+        WHERE p.status != 'done'
+        GROUP BY l.child_id
+        """,
+    )
+    return {str(r["child_id"]): int(r.get("unfinished_parent_count") or 0) for r in rows}
+
+
+def _capacity_state(task: dict[str, Any], unfinished_parent_count: int = 0) -> dict[str, Any]:
+    weight = int(task.get("weight") or DEFAULT_TASK_WEIGHT)
+    review_required = bool(task.get("review_required"))
+    role_required = str(task.get("role_required") or "").strip().lower()
+    status = str(task.get("status") or "")
+    state = {
+        "class": "queued",
+        "active_weight": 0,
+        "queued_weight": 0,
+        "blocked_weight": 0,
+        "review_queue_weight": 0,
+        "unfinished_parent_count": unfinished_parent_count,
+        "overload_flag": False,
+    }
+    if status in {"done", "archived"}:
+        state["class"] = "done"
+    elif status == "running":
+        state.update({"class": "running", "active_weight": weight})
+        if review_required or role_required == "reviewer":
+            state["review_queue_weight"] = weight
+    elif unfinished_parent_count > 0 and status in {"todo", "triage"}:
+        state.update({"class": "blocked-dependency", "blocked_weight": weight})
+    elif status == "blocked":
+        if review_required or role_required == "reviewer":
+            state.update({"class": "review-waiting", "active_weight": max(1, round(weight * 0.2)), "blocked_weight": weight, "review_queue_weight": weight})
+        else:
+            state.update({"class": "blocked-human", "active_weight": max(1, round(weight * 0.2)), "blocked_weight": weight})
+    else:
+        state.update({"class": "queued", "queued_weight": weight})
+        if review_required or role_required == "reviewer":
+            state["review_queue_weight"] = weight
+    return state
+
+
+def compute_capacity(tasks: list[dict[str, Any]], profiles: set[str]) -> dict[str, Any]:
+    profile_names = sorted(set(CAPACITY_PROFILES) | set(profiles) | {str(t.get("assignee")) for t in tasks if t.get("assignee")})
+    profile_loads: dict[str, dict[str, Any]] = {}
+    for profile in profile_names:
+        defaults = CAPACITY_PROFILES.get(profile, CAPACITY_PROFILES["default"])
+        profile_loads[profile] = {
+            "profile": profile,
+            "role": defaults.get("role") or profile,
+            "accepted_roles": list(defaults.get("accepted_roles") or []),
+            "configured_status": defaults.get("status", "available"),
+            "max_parallel_tasks": int(defaults.get("max_parallel_tasks", 1)),
+            "max_active_weight": int(defaults.get("max_active_weight", 40)),
+            "reserved_capacity": int(defaults.get("reserved_capacity", 0)),
+            "current_load": 0,
+            "running_count": 0,
+            "task_count": 0,
+            "open_task_count": 0,
+            "queued_weight": 0,
+            "blocked_weight": 0,
+            "review_queue_weight": 0,
+            "available_capacity": 0,
+            "parallel_available": 0,
+            "computed_status": "available",
+        }
+    task_states = {}
+    for task in tasks:
+        state = _capacity_state(task, int(task.get("unfinished_parent_count") or 0))
+        task_states[str(task.get("id"))] = state
+        task["capacity"] = state
+        task["capacity_class"] = state["class"]
+        task["active_weight"] = state["active_weight"]
+        task["blocked_weight"] = state["blocked_weight"]
+        task["review_queue_weight"] = state["review_queue_weight"]
+        task["dependency_count"] = state["unfinished_parent_count"]
+        assignee = task.get("assignee")
+        if assignee not in profile_loads:
+            continue
+        p = profile_loads[assignee]
+        p["task_count"] += 1
+        if task.get("status") not in {"done", "archived"}:
+            p["open_task_count"] += 1
+        p["current_load"] += state["active_weight"]
+        p["queued_weight"] += state["queued_weight"]
+        p["blocked_weight"] += state["blocked_weight"]
+        p["review_queue_weight"] += state["review_queue_weight"]
+        if task.get("status") == "running":
+            p["running_count"] += 1
+    role_loads: dict[str, dict[str, Any]] = {}
+    for profile, p in profile_loads.items():
+        if p["configured_status"] == "offline":
+            p.update({"available_capacity": 0, "parallel_available": 0, "computed_status": "offline"})
+        else:
+            p["available_capacity"] = max(0, p["max_active_weight"] - p["reserved_capacity"] - p["current_load"])
+            p["parallel_available"] = max(0, p["max_parallel_tasks"] - p["running_count"])
+            if p["current_load"] > p["max_active_weight"] or p["running_count"] > p["max_parallel_tasks"]:
+                p["computed_status"] = "overloaded"
+            elif p["available_capacity"] == 0 or p["parallel_available"] == 0:
+                p["computed_status"] = "busy"
+            else:
+                p["computed_status"] = "available"
+        role = p["role"] or profile
+        role_loads.setdefault(role, {"role": role, "available_capacity": 0, "parallel_available": 0, "profiles": []})
+        if p["computed_status"] != "offline":
+            role_loads[role]["available_capacity"] += p["available_capacity"]
+            role_loads[role]["parallel_available"] += p["parallel_available"]
+        role_loads[role]["profiles"].append(profile)
+        for accepted in p.get("accepted_roles") or []:
+            role_loads.setdefault(accepted, {"role": accepted, "available_capacity": 0, "parallel_available": 0, "profiles": []})
+            if p["computed_status"] != "offline":
+                role_loads[accepted]["available_capacity"] += p["available_capacity"]
+                role_loads[accepted]["parallel_available"] += p["parallel_available"]
+            if profile not in role_loads[accepted]["profiles"]:
+                role_loads[accepted]["profiles"].append(profile)
+    reviewer = role_loads.get("reviewer", {"available_capacity": 0, "parallel_available": 0, "profiles": []})
+    review_queue_weight = sum(s["review_queue_weight"] for s in task_states.values())
+    review_queue_count = sum(1 for s in task_states.values() if s["review_queue_weight"] > 0)
+    reviewer_bottleneck = {
+        "review_queue_weight": review_queue_weight,
+        "review_queue_count": review_queue_count,
+        "reviewer_available_capacity": reviewer.get("available_capacity", 0),
+        "reviewer_parallel_available": reviewer.get("parallel_available", 0),
+        "is_bottleneck": review_queue_weight > reviewer.get("available_capacity", 0) or review_queue_count > reviewer.get("parallel_available", 0),
+    }
+    capacity_summary = {
+        "team_current_load": sum(p["current_load"] for p in profile_loads.values()),
+        "team_max_active_weight": sum(p["max_active_weight"] for p in profile_loads.values() if p["computed_status"] != "offline"),
+        "team_available_capacity": sum(p["available_capacity"] for p in profile_loads.values()),
+        "team_running_count": sum(p["running_count"] for p in profile_loads.values()),
+        "blocked_task_count": sum(1 for s in task_states.values() if s["blocked_weight"] > 0),
+        "blocked_weight": sum(s["blocked_weight"] for s in task_states.values()),
+        "queued_weight": sum(s["queued_weight"] for s in task_states.values()),
+        "review_queue_weight": review_queue_weight,
+        "overloaded_profile_count": sum(1 for p in profile_loads.values() if p["computed_status"] == "overloaded"),
+        "bottleneck_role": "reviewer" if reviewer_bottleneck["is_bottleneck"] else None,
+    }
+    for task in tasks:
+        assignee = task.get("assignee")
+        load = profile_loads.get(assignee) if assignee else None
+        task["overload_flag"] = bool(load and load.get("computed_status") == "overloaded")
+        if task.get("capacity"):
+            task["capacity"]["overload_flag"] = task["overload_flag"]
+    return {
+        "summary": capacity_summary,
+        "profile_loads": profile_loads,
+        "role_loads": role_loads,
+        "reviewer_bottleneck": reviewer_bottleneck,
+        "task_states": task_states,
+    }
+
+
 def load_board(db_path: Path) -> dict[str, Any]:
     empty = {"tasks": [], "runs": [], "events": [], "counts": {}, "db_exists": db_path.exists()}
     if DEBUG_PATHS:
@@ -456,10 +743,19 @@ def load_board(db_path: Path) -> dict[str, Any]:
     conn = sqlite3.connect(str(db_path), timeout=5)
     conn.row_factory = sqlite3.Row
     try:
+        task_cols = table_columns(conn, "tasks")
+        select_cols = [
+            "id", "title", "assignee", "status", "priority", "created_at", "started_at", "completed_at",
+            _select_col(task_cols, "weight", str(DEFAULT_TASK_WEIGHT)),
+            _select_col(task_cols, "risk", f"'{DEFAULT_TASK_RISK}'"),
+            _select_col(task_cols, "role_required", "NULL"),
+            _select_col(task_cols, "review_required", "0"),
+            _select_col(task_cols, "max_runtime_seconds", "NULL"),
+        ]
         tasks = safe_rows(
             conn,
-            """
-            SELECT id,title,assignee,status,priority,created_at,started_at,completed_at
+            f"""
+            SELECT {', '.join(select_cols)}
             FROM tasks
             WHERE status != 'archived'
             ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'blocked' THEN 1 WHEN 'ready' THEN 2
@@ -468,6 +764,7 @@ def load_board(db_path: Path) -> dict[str, Any]:
             LIMIT 80
             """,
         )
+        unfinished_parent_counts = _unfinished_parent_counts(conn)
         runs = safe_rows(
             conn,
             """
@@ -490,6 +787,10 @@ def load_board(db_path: Path) -> dict[str, Any]:
         for r in safe_rows(conn, "SELECT COALESCE(assignee,'unassigned') assignee,status,COUNT(*) n FROM tasks WHERE status != 'archived' GROUP BY assignee,status"):
             counts.setdefault(r["assignee"], {})[r["status"]] = r["n"]
         for t in tasks:
+            t["weight"] = int(t.get("weight") or DEFAULT_TASK_WEIGHT)
+            t["risk"] = t.get("risk") or DEFAULT_TASK_RISK
+            t["review_required"] = bool(t.get("review_required"))
+            t["unfinished_parent_count"] = unfinished_parent_counts.get(str(t.get("id")), 0)
             t["created_label"] = ts_label(t.get("created_at"))
             t["started_label"] = ts_label(t.get("started_at"))
             t["completed_label"] = ts_label(t.get("completed_at"))
@@ -584,11 +885,164 @@ def service_hint() -> dict[str, Any]:
     return {"gateway": out or "unknown"}
 
 
+def duration_label(seconds: int | None) -> str:
+    if seconds is None:
+        return "UNKNOWN"
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def load_watchdog_state(path: Path | None = None) -> dict[str, Any] | None:
+    """Read the optional local watchdog state without exposing raw paths/errors."""
+    state_path = path or WATCHDOG_STATE_PATH
+    try:
+        if state_path.exists():
+            raw = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return sanitize_state(raw)
+    except Exception:
+        return None
+    return None
+
+
+def _watchdog_signal_summary(watchdog: dict[str, Any] | None) -> list[dict[str, Any]]:
+    signals = watchdog.get("signals", []) if isinstance(watchdog, dict) else []
+    safe = []
+    for signal in signals[:8] if isinstance(signals, list) else []:
+        if not isinstance(signal, dict):
+            continue
+        safe.append({
+            "code": str(signal.get("code") or "UNKNOWN"),
+            "status": str(signal.get("status") or "UNKNOWN"),
+            "message": redact_state_text(str(signal.get("message") or ""))[:180],
+        })
+    return safe
+
+
+def build_noc_state(board: dict[str, Any], capacity: dict[str, Any], watchdog: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build a read-only NOC summary from sanitized Kanban/capacity/watchdog data.
+
+    The payload deliberately avoids task body/result/error, local absolute paths,
+    worker command lines, PIDs, and raw watchdog internals.
+    """
+    tasks = board.get("tasks", []) if isinstance(board.get("tasks"), list) else []
+    lane_counts = {
+        "todo": sum(1 for t in tasks if t.get("status") in {"todo", "ready", "triage"}),
+        "running": sum(1 for t in tasks if t.get("status") == "running"),
+        "blocked": sum(1 for t in tasks if t.get("status") == "blocked"),
+        "done": sum(1 for t in tasks if t.get("status") == "done"),
+    }
+    queued_ages = [age_seconds(t.get("created_at")) for t in tasks if t.get("status") in {"todo", "ready", "triage"}]
+    queued_ages = [age for age in queued_ages if age is not None]
+    queue_latency_seconds = max(queued_ages) if queued_ages else None
+    running_tasks = [t for t in tasks if t.get("status") == "running"]
+    long_running = []
+    for task in running_tasks:
+        started = task.get("started_at") or task.get("created_at")
+        age = age_seconds(started)
+        max_runtime = int(task.get("max_runtime_seconds") or LONG_RUNNING_THRESHOLD_SECONDS)
+        threshold = max_runtime if max_runtime > 0 else LONG_RUNNING_THRESHOLD_SECONDS
+        if age is not None and age >= threshold:
+            long_running.append({
+                "id": str(task.get("id") or ""),
+                "assignee": str(task.get("assignee") or "unassigned"),
+                "age_seconds": age,
+                "age_label": duration_label(age),
+                "threshold_seconds": threshold,
+                "threshold_label": duration_label(threshold),
+            })
+    long_running.sort(key=lambda item: item["age_seconds"], reverse=True)
+
+    profile_loads = capacity.get("profile_loads", {}) if isinstance(capacity.get("profile_loads"), dict) else {}
+    agent_health = []
+    for name, load in sorted(profile_loads.items()):
+        if not isinstance(load, dict):
+            continue
+        if name not in PROFILE_BY_ROLE.values() and name not in CAPACITY_PROFILES:
+            continue
+        agent_health.append({
+            "profile": str(load.get("profile") or name),
+            "role": str(load.get("role") or name),
+            "status": str(load.get("computed_status") or load.get("configured_status") or "UNKNOWN"),
+            "running_count": int(load.get("running_count") or 0),
+            "open_task_count": int(load.get("open_task_count") or 0),
+            "current_load": int(load.get("current_load") or 0),
+            "available_capacity": int(load.get("available_capacity") or 0),
+        })
+
+    watchdog_status = "UNKNOWN"
+    watchdog_timestamp = None
+    health_source = "derived"
+    if isinstance(watchdog, dict):
+        watchdog_status = str(watchdog.get("overall_status") or "UNKNOWN")
+        watchdog_timestamp = watchdog.get("timestamp")
+        health_source = "watchdog_state"
+    elif lane_counts["blocked"] or long_running:
+        watchdog_status = "WARN"
+
+    token_trend = watchdog.get("token_trend", {}) if isinstance(watchdog, dict) else {}
+    token_status = str(token_trend.get("status") or "UNKNOWN") if isinstance(token_trend, dict) else "UNKNOWN"
+    token_payload: dict[str, Any] = {
+        "status": token_status,
+        "task_level": "UNKNOWN",
+        "trend": "UNKNOWN",
+    }
+    if isinstance(token_trend, dict) and token_status == "OK":
+        hourly = token_trend.get("hourly") if isinstance(token_trend.get("hourly"), list) else []
+        token_payload.update({
+            "source": str(token_trend.get("source") or "state_db"),
+            "task_level": str(token_trend.get("task_level") or "UNKNOWN"),
+            "peak_tokens_per_hour": int(token_trend.get("peak_tokens_per_hour") or 0),
+            "recent_hours": [
+                {"hour_start": str(h.get("hour_start") or ""), "tokens": int(h.get("tokens") or 0), "sessions": int(h.get("sessions") or 0)}
+                for h in hourly[-8:] if isinstance(h, dict)
+            ],
+            "trend": "session-level",
+            "note": "Kanban task-level token mapping is UNKNOWN in read-only MVP.",
+        })
+    elif isinstance(token_trend, dict):
+        token_payload.update({
+            "source": str(token_trend.get("source") or "UNKNOWN"),
+            "reason": redact_state_text(str(token_trend.get("reason") or "no stable read-only token source"))[:160],
+        })
+    else:
+        token_payload["reason"] = "watchdog token trend unavailable"
+
+    return sanitize_state({
+        "schema_version": 1,
+        "read_only": True,
+        "health": {
+            "status": watchdog_status,
+            "source": health_source,
+            "watchdog_timestamp": watchdog_timestamp,
+            "signals": _watchdog_signal_summary(watchdog),
+        },
+        "lanes": lane_counts,
+        "queue_latency": {
+            "status": "OK" if queue_latency_seconds is not None else "UNKNOWN",
+            "oldest_wait_seconds": queue_latency_seconds,
+            "oldest_wait_label": duration_label(queue_latency_seconds),
+        },
+        "agent_health": agent_health,
+        "long_running_tasks": long_running[:12],
+        "token_usage": token_payload,
+    })
+
+
 def build_state() -> dict[str, Any]:
     root = hermes_root()
     db = kanban_db_path(root)
     board = load_board(db)
     profiles = profile_dirs(root)
+    capacity = compute_capacity(board["tasks"], profiles)
+    watchdog = load_watchdog_state()
+    noc = build_noc_state(board, capacity, watchdog)
     scene = load_scene_card()
     members = []
     dynamic_members = []
@@ -597,6 +1051,15 @@ def build_state() -> dict[str, Any]:
         base = dict(persona)
         dynamic = status_for(role, board["tasks"], board["runs"], profiles)
         base.update(dynamic)
+        load = capacity["profile_loads"].get(base.get("profile")) or {}
+        base["capacity"] = load
+        base["active_weight"] = load.get("current_load", 0)
+        base["max_capacity"] = load.get("max_active_weight", 0)
+        base["reserved_capacity"] = load.get("reserved_capacity", 0)
+        base["available_capacity"] = load.get("available_capacity", 0)
+        base["computed_status"] = load.get("computed_status", base.get("status_label"))
+        base["review_queue_weight"] = load.get("review_queue_weight", 0)
+        base["blocked_weight"] = load.get("blocked_weight", 0)
         dynamic_members.append(dict(base))
         # Keep role-card presentation overrides where present, while dynamic
         # status still drives mood/task counters. JSON may define:
@@ -632,9 +1095,11 @@ def build_state() -> dict[str, Any]:
     state = {
         "generated_at": now_iso(),
         "read_only": True,
-        "version": "0.6",
+        "version": "0.7",
         "theme": scene.get("theme", "cute-pixel-idle-game"),
         "kanban": board,
+        "capacity": capacity,
+        "noc": noc,
         "scene": scene,
         "scenes": load_scene_catalog(scene),
         "summary": {
@@ -643,6 +1108,15 @@ def build_state() -> dict[str, Any]:
             "running": sum(1 for t in board["tasks"] if t.get("status") == "running"),
             "blocked": sum(1 for t in board["tasks"] if t.get("status") == "blocked"),
             "done": sum(1 for t in board["tasks"] if t.get("status") == "done"),
+            "active_weight": capacity["summary"].get("team_current_load", 0),
+            "total_capacity": capacity["summary"].get("team_max_active_weight", 0),
+            "available_capacity": capacity["summary"].get("team_available_capacity", 0),
+            "blocked_weight": capacity["summary"].get("blocked_weight", 0),
+            "review_queue_weight": capacity["summary"].get("review_queue_weight", 0),
+            "overloaded_profile_count": capacity["summary"].get("overloaded_profile_count", 0),
+            "bottleneck_role": capacity["summary"].get("bottleneck_role"),
+            "health_status": noc["health"].get("status"),
+            "queue_latency_seconds": noc["queue_latency"].get("oldest_wait_seconds"),
         },
         "profiles": sorted(profiles),
         "services": service_hint(),
@@ -679,8 +1153,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:  # noqa: N802 - stdlib name
         path = urlparse(self.path).path
-        if path in {"/", "/index.html", "/api/health", "/api/state"}:
+        if path in {"/", "/index.html", "/asset-loader.js", "/api/health", "/api/state", "/api/noc", "/api/assets"} or safe_asset_path(path):
             content_type = "text/html; charset=utf-8" if path in {"/", "/index.html"} else "application/json; charset=utf-8"
+            if path == "/asset-loader.js":
+                content_type = "application/javascript; charset=utf-8"
+            asset = safe_asset_path(path)
+            if asset:
+                content_type = mimetypes.guess_type(asset.name)[0] or "application/octet-stream"
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
@@ -695,11 +1174,25 @@ class Handler(BaseHTTPRequestHandler):
         if path in {"/", "/index.html"}:
             self._send(HTTPStatus.OK, INDEX_PATH.read_bytes(), "text/html; charset=utf-8")
             return
+        if path == "/asset-loader.js":
+            self._send(HTTPStatus.OK, ASSET_LOADER_PATH.read_bytes(), "application/javascript; charset=utf-8")
+            return
+        asset = safe_asset_path(path)
+        if asset:
+            self._send(HTTPStatus.OK, asset.read_bytes(), mimetypes.guess_type(asset.name)[0] or "application/octet-stream")
+            return
         if path == "/api/health":
-            self._send(HTTPStatus.OK, json.dumps({"ok": True, "read_only": True, "time": now_iso()}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            self._send(HTTPStatus.OK, json.dumps({"ok": True, "read_only": True, "version": "0.7", "time": now_iso()}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
             return
         if path == "/api/state":
             self._send(HTTPStatus.OK, json.dumps(build_state(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
+        if path == "/api/noc":
+            state = build_state()
+            self._send(HTTPStatus.OK, json.dumps({"generated_at": state.get("generated_at"), "noc": state.get("noc")}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
+        if path == "/api/assets":
+            self._send(HTTPStatus.OK, json.dumps(asset_catalog(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
             return
         self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8")
 
