@@ -74,6 +74,12 @@ Allowed modes are `fallback`, `hybrid`, and `cinematic`; the current implementat
 | `TEAM_DASHBOARD_ALLOWED_ORIGINS` | unset | Comma-separated allowed CORS origins. If unset, no wildcard CORS is emitted. |
 | `TEAM_DASHBOARD_DEBUG_PATHS` | unset / off | If enabled, may expose debug path info. Keep off for normal use. |
 
+## Read-only APIs
+
+- `/api/state` returns the full sanitized dashboard snapshot, including `team`.
+- `/api/team` returns the Phase 1 Team State API only: roles, profile mapping, state (`idle`, `thinking`, `running`, `blocked`, `reviewing`, `waiting`, `done`), current sanitized task, dialogue line, pose, and last update.
+- `/api/noc`, `/api/recovery`, `/api/assets`, and `/api/health` remain read-only helper endpoints.
+
 ## Safety model
 
 - The dashboard is intended to be read-only.

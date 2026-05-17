@@ -1,0 +1,268 @@
+{
+  "schema_version": "1.0",
+  "id": "nightshift",
+  "name": "夜間值班室",
+  "title": "夜間值班室",
+  "subtitle": "夜間值班場景：低亮度 LAN 機櫃巡邏與待命 fallback 動畫，適合常駐監看。",
+  "legend": "● 夜巡待命　● 低亮工作　● blocked 警示　● 收工發光",
+  "theme": "pixel-nightshift",
+  "canvas": {
+    "width": 1280,
+    "height": 720
+  },
+  "available_scenes": [
+    "outdoor",
+    "office",
+    "warroom",
+    "nightshift"
+  ],
+  "zones": {
+    "idle": {
+      "label": "沙發休息區",
+      "default_action": "坐在沙發椅補魔"
+    },
+    "work": {
+      "label": "電腦桌位",
+      "default_action": "坐在電腦桌位工作"
+    },
+    "meeting": {
+      "label": "開會桌",
+      "default_action": "圍著開會桌同步任務"
+    },
+    "blocked": {
+      "label": "求救白板",
+      "default_action": "站在白板前標註卡點"
+    },
+    "ready": {
+      "label": "派工待命列",
+      "default_action": "站在任務卡旁等待派工"
+    },
+    "done": {
+      "label": "完成展示區",
+      "default_action": "在完成區收工發光"
+    }
+  },
+  "props": [
+    {
+      "id": "desk",
+      "type": "desk",
+      "x": 18,
+      "y": 65
+    },
+    {
+      "id": "sofa",
+      "type": "sofa",
+      "x": 76,
+      "y": 70
+    },
+    {
+      "id": "meeting-table",
+      "type": "meeting_table",
+      "x": 50,
+      "y": 72
+    },
+    {
+      "id": "whiteboard",
+      "type": "whiteboard",
+      "x": 50,
+      "y": 25
+    },
+    {
+      "id": "server-rack",
+      "type": "server_rack",
+      "x": 88,
+      "y": 37
+    },
+    {
+      "id": "security-gate",
+      "type": "security_gate",
+      "x": 90,
+      "y": 34
+    }
+  ],
+  "role_slots": {
+    "main_hermes": {
+      "idle": [
+        76,
+        58
+      ],
+      "ready": [
+        33,
+        69
+      ],
+      "working": [
+        50,
+        47
+      ],
+      "meeting": [
+        43,
+        66
+      ],
+      "blocked": [
+        50,
+        35
+      ],
+      "done": [
+        76,
+        69
+      ]
+    },
+    "orchestrator": {
+      "idle": [
+        84,
+        64
+      ],
+      "ready": [
+        38,
+        73
+      ],
+      "working": [
+        24,
+        62
+      ],
+      "meeting": [
+        53,
+        62
+      ],
+      "blocked": [
+        54,
+        35
+      ],
+      "done": [
+        80,
+        73
+      ]
+    },
+    "researcher": {
+      "idle": [
+        73,
+        72
+      ],
+      "ready": [
+        43,
+        69
+      ],
+      "working": [
+        30,
+        62
+      ],
+      "meeting": [
+        63,
+        66
+      ],
+      "blocked": [
+        47,
+        35
+      ],
+      "done": [
+        72,
+        73
+      ]
+    },
+    "coder": {
+      "idle": [
+        79,
+        74
+      ],
+      "ready": [
+        48,
+        73
+      ],
+      "working": [
+        18,
+        63
+      ],
+      "meeting": [
+        43,
+        72
+      ],
+      "blocked": [
+        52,
+        35
+      ],
+      "done": [
+        76,
+        73
+      ]
+    },
+    "reviewer": {
+      "idle": [
+        67,
+        72
+      ],
+      "ready": [
+        53,
+        70
+      ],
+      "working": [
+        65,
+        63
+      ],
+      "meeting": [
+        73,
+        62
+      ],
+      "blocked": [
+        57,
+        35
+      ],
+      "done": [
+        84,
+        71
+      ]
+    },
+    "ops": {
+      "idle": [
+        88,
+        58
+      ],
+      "ready": [
+        58,
+        73
+      ],
+      "working": [
+        88,
+        43
+      ],
+      "meeting": [
+        64,
+        69
+      ],
+      "blocked": [
+        88,
+        35
+      ],
+      "done": [
+        88,
+        63
+      ]
+    },
+    "security": {
+      "idle": [
+        90,
+        78
+      ],
+      "ready": [
+        76,
+        68
+      ],
+      "working": [
+        90,
+        36
+      ],
+      "meeting": [
+        90,
+        72
+      ],
+      "blocked": [
+        75,
+        38
+      ],
+      "done": [
+        90,
+        76
+      ]
+    }
+  },
+  "custom_note": "Presentation-only scene card for Live Mission Map; no Kanban writes."
+}

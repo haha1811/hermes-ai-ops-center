@@ -12,7 +12,9 @@
   },
   "available_scenes": [
     "outdoor",
-    "office"
+    "office",
+    "warroom",
+    "nightshift"
   ],
   "zones": {
     "idle": {
@@ -68,6 +70,12 @@
       "type": "tree",
       "x": 68,
       "y": 55
+    },
+    {
+      "id": "security-gate",
+      "type": "security_gate",
+      "x": 88,
+      "y": 48
     }
   ],
   "role_slots": {
@@ -225,6 +233,32 @@
       "ready": [
         47,
         72
+      ]
+    },
+    "security": {
+      "idle": [
+        90,
+        70
+      ],
+      "ready": [
+        55,
+        72
+      ],
+      "working": [
+        90,
+        48
+      ],
+      "meeting": [
+        72,
+        58
+      ],
+      "blocked": [
+        90,
+        43
+      ],
+      "done": [
+        82,
+        58
       ]
     }
   },

@@ -4,16 +4,21 @@
 No writes to Hermes/Kanban state. Serves:
   /              static pixel-idle dashboard
   /api/state     JSON snapshot from Hermes profiles + Kanban DB
+  /api/team      JSON team-role state mapped from Kanban/profile state
+  /api/recovery  sanitized Phase 0 recovery summary
+  /api/dependency-graph sanitized Kanban parent/child graph
   /api/health    lightweight health
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import mimetypes
 import os
 import re
 import sqlite3
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -31,9 +36,10 @@ ASSET_DIR = APP_DIR / "assets"
 ASSET_CATEGORIES = ("scenes", "agents", "effects", "ui", "hologram")
 ASSET_EXTENSIONS = {".png", ".svg", ".webp", ".jpg", ".jpeg", ".gif"}
 WATCHDOG_STATE_PATH = Path(os.environ.get("TEAM_DASHBOARD_WATCHDOG_STATE", str(APP_DIR / "watchdog" / "state.json"))).expanduser()
+RECOVERY_ANALYZER_PATH = APP_DIR.parents[1] / "scripts" / "kanban_recovery_analyzer.py"
 LONG_RUNNING_THRESHOLD_SECONDS = int(os.environ.get("TEAM_DASHBOARD_LONG_RUNNING_SECONDS", "3600"))
 
-TEAM = ["main_hermes", "orchestrator", "researcher", "coder", "reviewer", "ops"]
+TEAM = ["main_hermes", "orchestrator", "researcher", "coder", "reviewer", "ops", "security", "producer"]
 DEBUG_PATHS = os.environ.get("TEAM_DASHBOARD_DEBUG_PATHS", "").strip().lower() in {"1", "true", "yes", "on"}
 ALLOWED_ORIGINS = {
     origin.strip()
@@ -47,6 +53,8 @@ PROFILE_BY_ROLE = {
     "coder": "coder",
     "reviewer": "reviewer",
     "ops": "ops",
+    "security": "security",
+    "producer": "default",
 }
 
 DEFAULT_TASK_WEIGHT = 20
@@ -100,6 +108,14 @@ CAPACITY_PROFILES = {
         "accepted_roles": ["ops"],
         "status": "available",
     },
+    "security": {
+        "role": "security",
+        "max_parallel_tasks": 1,
+        "max_active_weight": 60,
+        "reserved_capacity": 20,
+        "accepted_roles": ["security"],
+        "status": "available",
+    },
 }
 
 SENSITIVE_STATE_KEYS = {"body", "result", "error", "payload"}
@@ -107,6 +123,11 @@ PATH_LIKE_PATTERNS = (
     re.compile(r"/(?:mnt|home)/[^\s\"'<>|,)}\\]+"),
     re.compile(r"\blocal/team_dashboard[^\s\"'<>|,)}\\]*"),
     re.compile(r"\bhermes-webui[^\s\"'<>|,)}\\]*"),
+)
+TOKEN_LIKE_PATTERNS = (
+    re.compile(r"\bsk-(?:test|live|proj|ant|or)?[A-Za-z0-9_\-]{3,}\b"),
+    re.compile(r"\b(?:api[_-]?key|token|secret|password)\s*[:=]\s*[^\s\"'<>|,)}\\]+", re.IGNORECASE),
+    re.compile(r"\b(?:ghp|github_pat|xox[baprs]|SG)_[A-Za-z0-9_\-]{8,}\b"),
 )
 
 STATIONS = {
@@ -116,6 +137,8 @@ STATIONS = {
     "coder": "豆芽工坊",
     "reviewer": "貓耳檢查哨",
     "ops": "LAN 機櫃巡邏區",
+    "security": "安全門禁掃描站",
+    "producer": "節目剪輯台",
 }
 
 ACTION_BY_MOOD = {
@@ -204,6 +227,28 @@ PERSONAS: dict[str, dict[str, Any]] = {
         "working_animation": "敲小鍵盤，尾巴狀態燈快速閃爍，浮出小封包與勾勾圖示。",
         "status_line": "LAN-only patrol: read-only, calm, verified.",
     },
+    "security": {
+        "display_name": "小哈安全官",
+        "archetype": "辦公室安全門禁 / 唯讀風險守門員",
+        "emoji": "🛡️",
+        "sprite": "security-guard",
+        "look": "戴透明護目鏡與小小盾牌徽章，站在門禁掃描柱旁，手上拿迷你鎖頭掃描器。",
+        "colors": ["#0F172A", "#38BDF8", "#A78BFA", "#FACC15", "#FB7185"],
+        "idle_animation": "盾牌徽章慢慢呼吸發光，鎖頭掃描器掃出淡藍色安全線。",
+        "working_animation": "掃描任務摘要與輸出邊界，盾牌彈出小勾勾與紅色風險提示點。",
+        "status_line": "守住 secrets、raw errors 與 local paths，只展示 sanitized 訊號。",
+    },
+    "producer": {
+        "display_name": "小哈製作人",
+        "archetype": "戰情簡報剪輯師 / default profile",
+        "emoji": "🎬",
+        "sprite": "producer",
+        "look": "戴小耳機的像素剪輯師，手邊有迷你時間軸與戰情卡片。",
+        "colors": ["#FFE6A7", "#FF8FAB", "#83E8FF", "#211C35", "#7EE6A8"],
+        "idle_animation": "坐在剪輯台前整理卡片，時間軸慢慢閃光。",
+        "working_animation": "把任務片段剪成簡報卡，螢幕冒出小星星。",
+        "status_line": "把 default profile 的任務整理成班長看得懂的作戰訊號。",
+    },
 }
 
 
@@ -267,7 +312,8 @@ DEFAULT_SCENE: dict[str, Any] = {
         "researcher": {"idle": [18, 72], "ready": [25, 73], "working": [48, 68], "meeting": [62, 56], "blocked": [75, 45], "done": [76, 70]},
         "coder": {"idle": [31, 74], "ready": [31, 73], "working": [39, 70], "meeting": [44, 58], "blocked": [79, 47], "done": [80, 73]},
         "reviewer": {"idle": [66, 72], "ready": [39, 73], "working": [60, 68], "meeting": [58, 58], "blocked": [83, 47], "done": [84, 70]},
-        "ops": {"idle": [84, 67], "ready": [47, 72], "working": [82, 51], "meeting": [64, 59], "blocked": [86, 43], "done": [88, 63]}
+        "ops": {"idle": [84, 67], "ready": [47, 72], "working": [82, 51], "meeting": [64, 59], "blocked": [86, 43], "done": [88, 63]},
+        "security": {"idle": [90, 78], "ready": [55, 75], "working": [90, 36], "meeting": [72, 68], "blocked": [72, 38], "done": [90, 72]}
     },
     "props": [
         {"id": "cloud-a", "type": "cloud", "x": 12, "y": 12},
@@ -524,10 +570,12 @@ def short_age(ts: int | None) -> str:
 
 
 def redact_state_text(value: str) -> str:
-    """Remove local path-like substrings before JSON leaves /api/state."""
+    """Remove local path-like and token-like substrings before JSON leaves APIs."""
     redacted = value
     for pattern in PATH_LIKE_PATTERNS:
         redacted = pattern.sub("[redacted-path]", redacted)
+    for pattern in TOKEN_LIKE_PATTERNS:
+        redacted = pattern.sub("[redacted-secret]", redacted)
     return redacted
 
 
@@ -576,6 +624,34 @@ def _select_col(columns: set[str], name: str, fallback: str) -> str:
     return name if name in columns else f"{fallback} AS {name}"
 
 
+def connect_kanban_readonly(db_path: Path) -> sqlite3.Connection:
+    """Open Kanban DB with SQLite read-only/query-only semantics."""
+    conn = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", timeout=5, uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
+def graph_block_summary(status: str, review_required: bool, parent_count: int, child_count: int) -> dict[str, str]:
+    """Return category-only graph explanation without comment/result prose."""
+    if status == "blocked":
+        category = "blocked"
+        summary = "Blocked task; open the private Kanban board for operator/reviewer context."
+    elif review_required:
+        category = "review_required"
+        summary = "Review gate is required before downstream work should proceed."
+    elif parent_count:
+        category = "waiting_on_parent"
+        summary = "Task has unfinished upstream dependencies."
+    elif child_count:
+        category = "has_downstream"
+        summary = "Task has downstream dependents."
+    else:
+        category = "standalone"
+        summary = "No dependency blocker category detected."
+    return {"category": category, "summary": summary}
+
+
 def _unfinished_parent_counts(conn: sqlite3.Connection) -> dict[str, int]:
     rows = safe_rows(
         conn,
@@ -588,6 +664,148 @@ def _unfinished_parent_counts(conn: sqlite3.Connection) -> dict[str, int]:
         """,
     )
     return {str(r["child_id"]): int(r.get("unfinished_parent_count") or 0) for r in rows}
+
+
+def build_dependency_graph(db_path: Path, limit: int = 140) -> dict[str, Any]:
+    """Build a sanitized read-only Kanban parent/child graph for the dashboard."""
+    graph: dict[str, Any] = {
+        "schema_version": 1,
+        "read_only": True,
+        "status": "unavailable",
+        "nodes": [],
+        "edges": [],
+        "blocked_paths": [],
+        "counts": {},
+        "truncated": False,
+        "mutations_attempted": 0,
+    }
+    if not db_path.exists():
+        graph["status_summary"] = "Kanban DB unavailable."
+        return graph
+
+    conn = connect_kanban_readonly(db_path)
+    try:
+        task_cols = table_columns(conn, "tasks")
+        select_cols = [
+            "id", "title", "assignee", "status", "priority", "created_at", "started_at", "completed_at",
+            _select_col(task_cols, "weight", str(DEFAULT_TASK_WEIGHT)),
+            _select_col(task_cols, "risk", f"'{DEFAULT_TASK_RISK}'"),
+            _select_col(task_cols, "role_required", "NULL"),
+            _select_col(task_cols, "review_required", "0"),
+        ]
+        rows = safe_rows(
+            conn,
+            f"""
+            SELECT {', '.join(select_cols)}
+            FROM tasks
+            WHERE status != 'archived'
+            ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'running' THEN 1 WHEN 'ready' THEN 2
+                                  WHEN 'todo' THEN 3 WHEN 'triage' THEN 4 WHEN 'done' THEN 5 ELSE 9 END,
+                     priority DESC, created_at DESC
+            LIMIT ?
+            """,
+            (limit + 1,),
+        )
+        truncated = len(rows) > limit
+        rows = rows[:limit]
+        node_ids = {str(row.get("id")) for row in rows if row.get("id")}
+        links = safe_rows(
+            conn,
+            """
+            SELECT parent_id, child_id
+            FROM task_links
+            WHERE parent_id IN (SELECT id FROM tasks WHERE status != 'archived')
+              AND child_id IN (SELECT id FROM tasks WHERE status != 'archived')
+            """,
+        )
+
+        parent_map: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
+        child_map: dict[str, list[str]] = {node_id: [] for node_id in node_ids}
+        edges: list[dict[str, str]] = []
+        for link in links:
+            parent = str(link.get("parent_id") or "")
+            child = str(link.get("child_id") or "")
+            if parent in node_ids and child in node_ids:
+                parent_map.setdefault(child, []).append(parent)
+                child_map.setdefault(parent, []).append(child)
+                edges.append({"from": parent, "to": child})
+
+        comment_counts = {str(row.get("task_id")): int(row.get("comment_count") or 0) for row in safe_rows(
+            conn,
+            """
+            SELECT task_id, COUNT(*) AS comment_count
+            FROM task_comments
+            WHERE task_id IN (SELECT id FROM tasks WHERE status != 'archived')
+            GROUP BY task_id
+            """,
+        )}
+
+        counts: dict[str, int] = {}
+        nodes: list[dict[str, Any]] = []
+        rows_by_id = {str(row.get("id")): row for row in rows if row.get("id")}
+        for node_id, row in rows_by_id.items():
+            status = str(row.get("status") or "unknown")
+            parents = sorted(parent_map.get(node_id, []))
+            children = sorted(child_map.get(node_id, []))
+            counts[status] = counts.get(status, 0) + 1
+            comment_count = comment_counts.get(node_id, 0)
+            blocker = graph_block_summary(status, bool(row.get("review_required")), len(parents), len(children))
+            nodes.append({
+                "id": node_id,
+                "title": str(row.get("title") or ""),
+                "assignee": str(row.get("assignee") or "unassigned"),
+                "status": status,
+                "priority": int(row.get("priority") or 0),
+                "weight": int(row.get("weight") or DEFAULT_TASK_WEIGHT),
+                "risk": str(row.get("risk") or DEFAULT_TASK_RISK),
+                "role_required": str(row.get("role_required") or ""),
+                "review_required": bool(row.get("review_required")),
+                "created_label": ts_label(row.get("created_at")),
+                "started_label": ts_label(row.get("started_at")),
+                "completed_label": ts_label(row.get("completed_at")),
+                "age_short": short_age(row.get("created_at")),
+                "parent_ids": parents,
+                "child_ids": children,
+                "parent_count": len(parents),
+                "child_count": len(children),
+                "comment_count": comment_count,
+                "blocker_category": blocker["category"],
+                "blocker_summary": blocker["summary"],
+            })
+
+        blocked_paths = []
+        for node in nodes:
+            if node.get("status") != "blocked":
+                continue
+            downstream: set[str] = set()
+            stack = list(node.get("child_ids") or [])
+            while stack and len(downstream) < 40:
+                child = stack.pop(0)
+                if child in downstream:
+                    continue
+                downstream.add(child)
+                stack.extend(child_map.get(child, []))
+            blocked_paths.append({
+                "blocked_id": node["id"],
+                "blocked_title": node.get("title", ""),
+                "blocked_assignee": node.get("assignee", "unassigned"),
+                "downstream_count": len(downstream),
+                "downstream_ids": sorted(downstream)[:12],
+                "blocker_category": node.get("blocker_category", "blocked"),
+                "blocker_summary": node.get("blocker_summary", "Blocked task; open the private Kanban board for operator/reviewer context."),
+            })
+
+        graph.update({
+            "status": "ok",
+            "nodes": nodes,
+            "edges": edges,
+            "blocked_paths": sorted(blocked_paths, key=lambda item: item["downstream_count"], reverse=True)[:12],
+            "counts": counts,
+            "truncated": truncated,
+        })
+        return sanitize_state(graph)
+    finally:
+        conn.close()
 
 
 def _capacity_state(task: dict[str, Any], unfinished_parent_count: int = 0) -> dict[str, Any]:
@@ -740,8 +958,7 @@ def load_board(db_path: Path) -> dict[str, Any]:
         empty["debug"] = {"kanban_db": str(db_path)}
     if not db_path.exists():
         return empty
-    conn = sqlite3.connect(str(db_path), timeout=5)
-    conn.row_factory = sqlite3.Row
+    conn = connect_kanban_readonly(db_path)
     try:
         task_cols = table_columns(conn, "tasks")
         select_cols = [
@@ -824,8 +1041,93 @@ def latest_run_summary(profile: str, runs: list[dict[str, Any]]) -> dict[str, An
                 "outcome": run.get("outcome"),
                 "task_id": run.get("task_id"),
                 "age_short": short_age(run.get("ended_at") or run.get("started_at")),
+                "updated_at": run.get("ended_at") or run.get("last_heartbeat_at") or run.get("started_at"),
+                "updated_label": ts_label(run.get("ended_at") or run.get("last_heartbeat_at") or run.get("started_at")),
             }
     return None
+
+
+def task_updated_at(task: dict[str, Any] | None) -> int | None:
+    if not task:
+        return None
+    return task.get("completed_at") or task.get("started_at") or task.get("created_at")
+
+
+def team_state_code(role: str, mood: str, active: dict[str, Any] | None) -> str:
+    """Map Kanban/profile signals to the Phase-1 team-state vocabulary."""
+    status = str(active.get("status") or "") if active else ""
+    review_required = bool(active and active.get("review_required"))
+    role_required = str(active.get("role_required") or "").lower() if active else ""
+    if mood == "offline":
+        return "idle"
+    if status == "blocked" or mood == "blocked":
+        return "blocked"
+    if role == "reviewer" and (status == "running" or review_required or role_required == "reviewer"):
+        return "reviewing"
+    if status == "running" or mood == "working":
+        return "running"
+    if status in {"ready", "todo", "triage"} or mood == "queued":
+        return "waiting"
+    if status == "done" or mood == "done":
+        return "done"
+    if role in {"main_hermes", "orchestrator"} and active is None:
+        return "thinking"
+    return "idle"
+
+
+def dialogue_for(member: dict[str, Any]) -> str:
+    state = str(member.get("state") or "idle")
+    task = member.get("active_task") if isinstance(member.get("active_task"), dict) else None
+    task_title = str(task.get("title") or "任務") if task else ""
+    lines = {
+        "idle": "目前沒有任務，正在放置待命。",
+        "thinking": "我在看整體作戰盤，等下一張任務卡。",
+        "running": f"正在處理：{task_title}" if task_title else "正在專注執行任務。",
+        "blocked": f"卡在：{task_title}，需要班長或 reviewer 協助。" if task_title else "遇到阻塞，等待解卡。",
+        "reviewing": f"正在審查：{task_title}" if task_title else "正在審查任務證據。",
+        "waiting": f"排隊等待：{task_title}" if task_title else "任務已在待命區，等待派工。",
+        "done": f"剛完成：{task_title}" if task_title else "剛完成任務，正在收工發光。",
+    }
+    return lines.get(state, str(member.get("status_line") or "待命中"))[:180]
+
+
+def team_state_from_members(members: list[dict[str, Any]], generated_at: str) -> dict[str, Any]:
+    roles = []
+    counts: dict[str, int] = {}
+    for member in members:
+        task = member.get("active_task") if isinstance(member.get("active_task"), dict) else None
+        recent = member.get("recent_summary") if isinstance(member.get("recent_summary"), dict) else None
+        updated_ts = task_updated_at(task) or (recent.get("updated_at") if recent else None)
+        state = str(member.get("state") or "idle")
+        counts[state] = counts.get(state, 0) + 1
+        roles.append({
+            "role": str(member.get("role") or ""),
+            "profile": str(member.get("profile") or ""),
+            "display_name": str(member.get("display_name") or member.get("role") or ""),
+            "state": state,
+            "kanban_status": str(member.get("kanban_status") or "idle"),
+            "current_task": task,
+            "line": dialogue_for(member),
+            "pose": {
+                "mood": member.get("mood"),
+                "action_state": member.get("action_state"),
+                "action_label": member.get("action_label"),
+                "scene_pose": member.get("scene_pose"),
+                "station": member.get("station"),
+                "emoji": member.get("emoji"),
+            },
+            "last_updated_at": updated_ts,
+            "last_updated_label": ts_label(updated_ts),
+            "recent_summary": recent,
+        })
+    return sanitize_state({
+        "schema_version": 1,
+        "read_only": True,
+        "generated_at": generated_at,
+        "states": ["idle", "thinking", "running", "blocked", "reviewing", "waiting", "done"],
+        "counts": counts,
+        "roles": roles,
+    })
 
 
 def status_for(role: str, tasks: list[dict[str, Any]], runs: list[dict[str, Any]], profiles: set[str]) -> dict[str, Any]:
@@ -853,10 +1155,12 @@ def status_for(role: str, tasks: list[dict[str, Any]], runs: list[dict[str, Any]
         status = str(task.get("status") or "unknown")
         status_counts[status] = status_counts.get(status, 0) + 1
     kanban_status = str(active.get("status") or "") if active else "idle"
+    state = team_state_code(role, mood, active)
     return {
         "role": role,
         "profile": profile,
         "mood": mood,
+        "state": state,
         "status_label": label,
         "kanban_status": kanban_status,
         "kanban_assignee": active.get("assignee") if active else profile,
@@ -870,10 +1174,10 @@ def status_for(role: str, tasks: list[dict[str, Any]], runs: list[dict[str, Any]
     }
 
 
-def service_hint() -> dict[str, Any]:
+def systemd_user_status(unit: str) -> str:
     try:
         out = subprocess.run(
-            ["systemctl", "--user", "is-active", "hermes-gateway.service"],
+            ["systemctl", "--user", "is-active", unit],
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -881,8 +1185,75 @@ def service_hint() -> dict[str, Any]:
             check=False,
         ).stdout.strip()
     except Exception:
-        out = "unknown"
-    return {"gateway": out or "unknown"}
+        return "unknown"
+    return out or "unknown"
+
+
+def process_status(pattern: str) -> str:
+    try:
+        out = subprocess.run(
+            ["pgrep", "-f", pattern],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        ).stdout.strip()
+    except Exception:
+        return "unknown"
+    return "active" if out else "inactive"
+
+
+def service_hint() -> dict[str, Any]:
+    return {
+        "gateway": systemd_user_status("hermes-gateway.service"),
+        "cron_scheduler": systemd_user_status("hermes-cron.service"),
+        "kanban_dispatcher": process_status(r"hermes.*kanban.*dispatch|kanban.*dispatcher"),
+    }
+
+
+def active_profile(root: Path) -> str:
+    explicit = os.environ.get("HERMES_PROFILE", "").strip()
+    if explicit:
+        return explicit
+    raw_home = os.environ.get("HERMES_HOME", "").strip()
+    if raw_home:
+        home = Path(raw_home).expanduser()
+        if home.parent.name == "profiles" and home.name:
+            return home.name
+    profile = os.environ.get("HERMES_PROFILE_NAME", "").strip()
+    if profile:
+        return profile
+    return "default"
+
+
+def build_health_state() -> dict[str, Any]:
+    root = hermes_root()
+    db = kanban_db_path(root)
+    services = service_hint()
+    service_values = [str(v).lower() for v in services.values()]
+    kanban_exists = db.exists()
+    offline = any(v in {"failed", "error"} for v in service_values)
+    degraded = not kanban_exists or any(v in {"inactive", "unknown", "deactivating"} for v in service_values)
+    status = "offline" if offline else ("degraded" if degraded else "online")
+    status_label = {
+        "online": "Server Online",
+        "degraded": "Server Degraded",
+        "offline": "Server Offline",
+    }[status]
+    return {
+        "ok": status != "offline",
+        "status": status,
+        "status_label": status_label,
+        "read_only": True,
+        "mode": "read-only",
+        "controlled_actions": False,
+        "active_profile": active_profile(root),
+        "services": services,
+        "kanban": {"db_exists": kanban_exists},
+        "version": "0.7",
+        "time": now_iso(),
+    }
 
 
 def duration_label(seconds: int | None) -> str:
@@ -923,6 +1294,93 @@ def _watchdog_signal_summary(watchdog: dict[str, Any] | None) -> list[dict[str, 
             "message": redact_state_text(str(signal.get("message") or ""))[:180],
         })
     return safe
+
+
+def _load_recovery_analyzer() -> Any | None:
+    if not RECOVERY_ANALYZER_PATH.exists():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("team_dashboard_recovery_analyzer", RECOVERY_ANALYZER_PATH)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+def build_recovery_summary(db_path: Path, stale_hours: int = 24) -> dict[str, Any]:
+    """Return a sanitized read-only Phase 0 recovery summary for public dashboard APIs."""
+    unavailable = {
+        "schema_version": 1,
+        "phase": "0",
+        "read_only": True,
+        "status": "unavailable",
+        "source": "kanban_recovery_analyzer",
+        "mutations_attempted": 0,
+        "counts": {},
+        "interpretation": {
+            "triage_backlog_count": 0,
+            "executable_todo_count": 0,
+            "blocked_or_gated_count": 0,
+            "backlog_note": "Backlog/Triage is planning inventory, not executable TODO.",
+        },
+        "recovery_counts": {},
+        "suggestions": [],
+        "status_summary": "Recovery analyzer unavailable; dashboard remains read-only.",
+    }
+    analyzer = _load_recovery_analyzer()
+    if analyzer is None or not hasattr(analyzer, "analyze"):
+        return unavailable
+    try:
+        report = analyzer.analyze(str(db_path), stale_hours)
+    except Exception:
+        return unavailable
+
+    tasks = report.get("tasks", []) if isinstance(report, dict) else []
+    if not isinstance(tasks, list):
+        tasks = []
+    counts = report.get("counts", {}) if isinstance(report, dict) and isinstance(report.get("counts"), dict) else {}
+    recovery_counts = report.get("recovery_counts", {}) if isinstance(report, dict) and isinstance(report.get("recovery_counts"), dict) else {}
+
+    suggestions = []
+    for item in tasks:
+        if not isinstance(item, dict) or item.get("blocker_type") == "backlog_triage":
+            continue
+        suggestions.append({
+            "id": str(item.get("id") or ""),
+            "status": str(item.get("status") or ""),
+            "assignee": str(item.get("assignee") or "unassigned"),
+            "blocker_type": str(item.get("blocker_type") or "human_required"),
+            "secondary_types": [str(x) for x in item.get("secondary_types", []) if x],
+            "confidence": str(item.get("confidence") or "low"),
+            "suggested_action": str(item.get("suggested_action") or "operator_review"),
+            "safe_to_auto_apply": False,
+            "blocker_summary": "Recovery analyzer flagged this task; open the private Kanban board for details.",
+        })
+
+    summary = {
+        "schema_version": 1,
+        "phase": "0",
+        "read_only": True,
+        "status": "ok",
+        "source": "kanban_recovery_analyzer",
+        "generated_at": report.get("generated_at") if isinstance(report, dict) else None,
+        "mutations_attempted": int(report.get("mutations_attempted") or 0) if isinstance(report, dict) else 0,
+        "counts": {str(k): int(v or 0) for k, v in counts.items()},
+        "interpretation": {
+            "triage_backlog_count": int(recovery_counts.get("backlog_triage") or 0),
+            "executable_todo_count": int(counts.get("todo") or 0) + int(counts.get("ready") or 0),
+            "blocked_or_gated_count": sum(1 for item in suggestions if item.get("status") in {"blocked", "todo", "ready", "running"}),
+            "backlog_note": "Backlog/Triage is planning inventory, not executable TODO.",
+        },
+        "recovery_counts": {str(k): int(v or 0) for k, v in recovery_counts.items()},
+        "suggestions": suggestions[:12],
+    }
+    summary["mutations_attempted"] = 0
+    return sanitize_state(summary)
 
 
 def build_noc_state(board: dict[str, Any], capacity: dict[str, Any], watchdog: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1009,10 +1467,10 @@ def build_noc_state(board: dict[str, Any], capacity: dict[str, Any], watchdog: d
     elif isinstance(token_trend, dict):
         token_payload.update({
             "source": str(token_trend.get("source") or "UNKNOWN"),
-            "reason": redact_state_text(str(token_trend.get("reason") or "no stable read-only token source"))[:160],
+            "status_summary": redact_state_text(str(token_trend.get("reason") or "no stable read-only token source"))[:160],
         })
     else:
-        token_payload["reason"] = "watchdog token trend unavailable"
+        token_payload["status_summary"] = "watchdog token trend unavailable"
 
     return sanitize_state({
         "schema_version": 1,
@@ -1038,11 +1496,14 @@ def build_noc_state(board: dict[str, Any], capacity: dict[str, Any], watchdog: d
 def build_state() -> dict[str, Any]:
     root = hermes_root()
     db = kanban_db_path(root)
+    health = build_health_state()
     board = load_board(db)
     profiles = profile_dirs(root)
     capacity = compute_capacity(board["tasks"], profiles)
     watchdog = load_watchdog_state()
     noc = build_noc_state(board, capacity, watchdog)
+    recovery = build_recovery_summary(db)
+    dependency_graph = build_dependency_graph(db)
     scene = load_scene_card()
     members = []
     dynamic_members = []
@@ -1091,15 +1552,20 @@ def build_state() -> dict[str, Any]:
             task["age_seconds"] = age_seconds(task.get("created_at"))
             task["age_short"] = short_age(task.get("created_at"))
     scene.pop("_dynamic_members", None)
+    generated_at = now_iso()
+    team_state = team_state_from_members(members, generated_at)
     open_tasks = [t for t in board["tasks"] if t.get("status") not in {"done", "archived"}]
     state = {
-        "generated_at": now_iso(),
+        "generated_at": generated_at,
         "read_only": True,
         "version": "0.7",
         "theme": scene.get("theme", "cute-pixel-idle-game"),
         "kanban": board,
+        "health": health,
         "capacity": capacity,
         "noc": noc,
+        "recovery": recovery,
+        "dependency_graph": dependency_graph,
         "scene": scene,
         "scenes": load_scene_catalog(scene),
         "summary": {
@@ -1116,11 +1582,14 @@ def build_state() -> dict[str, Any]:
             "overloaded_profile_count": capacity["summary"].get("overloaded_profile_count", 0),
             "bottleneck_role": capacity["summary"].get("bottleneck_role"),
             "health_status": noc["health"].get("status"),
+            "server_status": health.get("status"),
+            "server_status_label": health.get("status_label"),
             "queue_latency_seconds": noc["queue_latency"].get("oldest_wait_seconds"),
         },
         "profiles": sorted(profiles),
-        "services": service_hint(),
+        "services": health.get("services", {}),
         "members": members,
+        "team": team_state,
     }
     if DEBUG_PATHS:
         state["debug"] = {
@@ -1153,7 +1622,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:  # noqa: N802 - stdlib name
         path = urlparse(self.path).path
-        if path in {"/", "/index.html", "/asset-loader.js", "/api/health", "/api/state", "/api/noc", "/api/assets"} or safe_asset_path(path):
+        if path in {"/", "/index.html", "/asset-loader.js", "/api/health", "/api/state", "/api/team", "/api/noc", "/api/recovery", "/api/dependency-graph", "/api/assets"} or safe_asset_path(path):
             content_type = "text/html; charset=utf-8" if path in {"/", "/index.html"} else "application/json; charset=utf-8"
             if path == "/asset-loader.js":
                 content_type = "application/javascript; charset=utf-8"
@@ -1182,14 +1651,26 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, asset.read_bytes(), mimetypes.guess_type(asset.name)[0] or "application/octet-stream")
             return
         if path == "/api/health":
-            self._send(HTTPStatus.OK, json.dumps({"ok": True, "read_only": True, "version": "0.7", "time": now_iso()}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            self._send(HTTPStatus.OK, json.dumps(build_health_state(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
             return
         if path == "/api/state":
             self._send(HTTPStatus.OK, json.dumps(build_state(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
             return
+        if path == "/api/team":
+            state = build_state()
+            self._send(HTTPStatus.OK, json.dumps(state.get("team", {}), ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
         if path == "/api/noc":
             state = build_state()
             self._send(HTTPStatus.OK, json.dumps({"generated_at": state.get("generated_at"), "noc": state.get("noc")}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
+        if path == "/api/recovery":
+            state = build_state()
+            self._send(HTTPStatus.OK, json.dumps({"generated_at": state.get("generated_at"), "recovery": state.get("recovery")}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
+        if path == "/api/dependency-graph":
+            state = build_state()
+            self._send(HTTPStatus.OK, json.dumps({"generated_at": state.get("generated_at"), "dependency_graph": state.get("dependency_graph")}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
             return
         if path == "/api/assets":
             self._send(HTTPStatus.OK, json.dumps(asset_catalog(), ensure_ascii=False).encode(), "application/json; charset=utf-8")

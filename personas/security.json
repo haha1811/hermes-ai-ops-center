@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "role": "security",
+  "profile": "security",
+  "display_name": "小哈安全官",
+  "archetype": "辦公室安全門禁 / 唯讀風險守門員",
+  "emoji": "🛡️",
+  "sprite": "security-guard",
+  "look": "32x32 小哈安全官，戴透明護目鏡與小盾牌徽章，站在安全門禁與鎖頭掃描柱旁。",
+  "colors": [
+    "#0F172A",
+    "#38BDF8",
+    "#A78BFA",
+    "#FACC15",
+    "#FB7185"
+  ],
+  "idle_animation": "盾牌徽章慢速呼吸發光，鎖頭掃描器掃出淡藍色安全線。",
+  "working_animation": "掃描 sanitized task summary、檢查 secrets/raw paths/raw errors 邊界，浮出小勾勾與風險提示點。",
+  "status_line": "守住 secrets、raw errors 與 local paths，只展示 sanitized 訊號。",
+  "station": "安全門禁掃描站",
+  "game_action_idle": "在安全門禁旁放置巡邏",
+  "mood_line": "唯讀巡邏：檢查安全邊界，不碰 Kanban 寫入。",
+  "custom_note": "Security Agent presentation card only; dashboard remains read-only.",
+  "scene_preferences": {
+    "preferred_zone": "blocked"
+  },
+  "game_actions": {
+    "idle": "在安全門禁旁放置巡邏",
+    "working": "掃描輸出邊界與 secrets 風險",
+    "queued": "等待安全審查訊號",
+    "blocked": "舉盾標示高風險卡點",
+    "done": "盾牌勾勾發光收工"
+  }
+}
